@@ -18,8 +18,10 @@ Rental business tracker for chairs, tables and covers. Sage & cream design based
 - **Clients:** everyone who has booked, with repeat-client badges, total paid, what's still due, and **Book again** (details filled in).
 - **More:** Quick quote, Clients, Inventory, Prices & packages, Message templates (auto-filled replies to copy into Messenger), Operations rules, Settings, Backup.
 
-## Data
-Everything is saved **on this device** (in the browser). Use **More → Backup** to save a copy or move to another phone.
+## Data & sync
+Everything is saved on the device. **More → Sync phone ↔ laptop** (or the cloud button in the header) connects a device with a GitHub key; bookings, payments, expenses, prices and stock then sync through the **private** repo `everyday-rentals-data`. The key is kept only on that device and is never in this code. Each record carries a last-changed time, deletions are remembered, and the newest change wins. Receipt photos stay on the device that took them.
+
+**More → Backup** still makes a file copy.
 
 `local-seed.json` holds the bookings imported from the Google Sheet (client names and phone numbers). It is loaded only on first open, and **it must never be uploaded**; `.gitignore` keeps it out of git.
 

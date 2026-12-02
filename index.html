@@ -10,7 +10,7 @@
   <link rel="apple-touch-icon" href="icons/icon-180.png">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="EKT Rentals">
-  <link rel="stylesheet" href="styles.css?v=4.2">
+  <link rel="stylesheet" href="styles.css?v=4.3">
 </head>
 <body>
   <header class="top">
@@ -20,6 +20,7 @@
         <h1 id="bizName">Everyday Rentals</h1>
         <p>by EKT · <span id="pageTitle">Home</span></p>
       </div>
+      <button class="sync-pill s-off" id="syncPill" data-sync="1" aria-label="Sync status"><svg viewBox="0 0 24 24"><path d="M7 18.5h10.5a4 4 0 0 0 .6-8 6 6 0 0 0-11.6 1.2A3.4 3.4 0 0 0 7 18.5z"/></svg><span>Sync off</span></button>
       <button class="icon-btn" id="quickNew" aria-label="New booking">
         <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
       </button>
@@ -39,6 +40,6 @@
   <dialog id="sheet"><div id="sheetBody"></div></dialog>
   <div id="toast" role="status" aria-live="polite"></div>
 
-  <script src="app.js?v=4.2"></script>
+  <script src="app.js?v=4.3"></script>
 </body>
 </html>

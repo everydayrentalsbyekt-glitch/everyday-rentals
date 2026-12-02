@@ -95,6 +95,7 @@ PAYMENT RULES
     phone: '<path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a1.5 1.5 0 0 1-1.6 1.5C10.5 20 4 13.5 3.5 5.6A1.5 1.5 0 0 1 5 4z"/>',
     book: '<path d="M5 4.5h10.5l3.5 3.5v12H5z"/><path d="M9 11h6M9 15h6"/>',
     chair: '<path d="M7 3.5v9h10v-9M7 12.5v8M17 12.5v8M7 16.5h10"/>',
+    cloud: '<path d="M7 18.5h10.5a4 4 0 0 0 .6-8 6 6 0 0 0-11.6 1.2A3.4 3.4 0 0 0 7 18.5z"/>',
   };
   const ic = (n, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n] || ''}</svg>`;
 
@@ -175,8 +176,148 @@ PAYMENT RULES
   }
   function save(rerender = true) {
     data.savedAt = new Date().toISOString();
+    stamp(data);
     localStorage.setItem(KEY, JSON.stringify(data));
     if (rerender) render();
+    if (syncCfg()) { clearTimeout(syncTimer); syncTimer = setTimeout(sync, 1200); }
+  }
+
+  // ---------- cloud sync: phone ↔ laptop through a PRIVATE GitHub repo ----------
+  // Each booking/expense carries `u` (last changed). Settings, items, packages etc. move together (`metaU`).
+  // Deleted records leave a tombstone in `deleted` so they don't come back from the other device.
+  const SYNC_KEY = 'ekt:sync', SIG_KEY = 'ekt:sigs';
+  const SYNC_REPO = 'everydayrentalsbyekt-glitch/everyday-rentals-data';
+  const META = ['settings', 'items', 'packages', 'templates', 'rules', 'prep', 'lastBackup', 'invV', 'version'];
+  let syncTimer, syncing = false, syncAgain = false, syncState = 'off';
+  const syncCfg = () => { try { return JSON.parse(localStorage.getItem(SYNC_KEY)) || null; } catch { return null; } };
+  const recSig = (r) => { const { u, ...x } = r; return JSON.stringify(x); };
+  const metaSig = (d) => JSON.stringify(META.map((k) => (k === 'settings' ? { ...(d.settings || {}), nextNo: 0 } : d[k] ?? null)));
+  function stamp(d, quiet = false) {
+    let sigs = null; try { sigs = JSON.parse(localStorage.getItem(SIG_KEY)); } catch { /* none */ }
+    const first = quiet || !sigs; sigs = sigs || { r: {}, m: '' };
+    const now = Date.now(); const seen = {};
+    d.deleted = d.deleted || {};
+    for (const r of [...d.bookings, ...d.expenses]) { const sg = recSig(r); seen[r.id] = sg; if (!first && sigs.r[r.id] !== sg) r.u = now; }
+    if (!first) for (const id of Object.keys(sigs.r)) if (!(id in seen)) d.deleted[id] = now;
+    const ms = metaSig(d); if (!first && sigs.m !== ms) d.metaU = now;
+    localStorage.setItem(SIG_KEY, JSON.stringify({ r: seen, m: ms }));
+  }
+  function mergeDocs(local, remote) {
+    const del = { ...(remote.deleted || {}) };
+    for (const [k, v] of Object.entries(local.deleted || {})) del[k] = Math.max(del[k] || 0, v);
+    const mergeList = (L = [], R = []) => {
+      const lm = new Map(L.map((r) => [r.id, r])); const rm = new Map(R.map((r) => [r.id, r]));
+      const out = [];
+      for (const id of new Set([...lm.keys(), ...rm.keys()])) {
+        const l = lm.get(id), r = rm.get(id);
+        let w = l || r;
+        if (l && r && (r.u || 0) > (l.u || 0)) { for (const k of Object.keys(l)) delete l[k]; Object.assign(l, JSON.parse(JSON.stringify(r))); w = l; }
+        if (del[id] && del[id] >= (w.u || 0)) continue;
+        out.push(w);
+      }
+      return out;
+    };
+    const m = local;
+    const fromRemote = (remote.metaU || 0) > (local.metaU || 0) || (!local.metaU && !(local.bookings || []).length);
+    if (fromRemote) for (const k of META) if (k in remote) m[k] = JSON.parse(JSON.stringify(remote[k]));
+    m.metaU = Math.max(local.metaU || 0, remote.metaU || 0);
+    m.bookings = mergeList(local.bookings, remote.bookings);
+    m.expenses = mergeList(local.expenses, remote.expenses);
+    m.deleted = del;
+    m.settings.nextNo = Math.max(Number(m.settings.nextNo || 1), Number((remote.settings || {}).nextNo || 1), ...m.bookings.map((b) => Number(String(b.code || '').replace(/\D/g, '')) + 1 || 1));
+    // two devices made a booking at the same time → same number: the newer one gets the next number
+    const seenCodes = new Map();
+    for (const b of [...m.bookings].sort((x, y) => (x.createdAt || 0) - (y.createdAt || 0) || String(x.id).localeCompare(String(y.id)))) {
+      if (!seenCodes.has(b.code)) { seenCodes.set(b.code, b); continue; }
+      b.code = `${m.settings.idPrefix || ''}${String(m.settings.nextNo).padStart(3, '0')}`; m.settings.nextNo += 1; b.u = Date.now();
+      seenCodes.set(b.code, b);
+    }
+    return m;
+  }
+  const b64enc = (str) => btoa(unescape(encodeURIComponent(str)));
+  const b64dec = (b) => decodeURIComponent(escape(atob(b.replace(/\s/g, ''))));
+  const docJSON = (d) => JSON.stringify({ ...d, savedAt: undefined });
+  const ghFile = (cfg, method = 'GET', body) => fetch(`https://api.github.com/repos/${cfg.repo}/contents/data.json`, {
+    method, cache: 'no-store', body: body && JSON.stringify(body),
+    headers: { Authorization: `Bearer ${cfg.token}`, Accept: 'application/vnd.github+json' } });
+  const deviceName = () => /iPhone/.test(navigator.userAgent) ? 'iPhone' : /iPad/.test(navigator.userAgent) ? 'iPad' : /Android/.test(navigator.userAgent) ? 'Android phone' : /Mac/.test(navigator.userAgent) ? 'MacBook' : 'computer';
+  function setSync(st) {
+    syncState = st; const el = $('#syncPill'); if (!el) return;
+    const cfg = syncCfg();
+    const txt = { off: 'Sync off', busy: 'Syncing…', ok: 'Synced', offline: 'Offline', err: 'Sync problem', key: 'Key needed' }[st];
+    el.className = `sync-pill s-${st}`; el.querySelector('span').textContent = txt;
+    el.title = st === 'ok' && cfg && cfg.last ? `Last synced ${new Date(cfg.last).toLocaleTimeString('en-PH', { hour: 'numeric', minute: '2-digit' })}` : txt;
+  }
+  async function sync() {
+    const cfg = syncCfg(); if (!cfg) { setSync('off'); return false; }
+    if (syncing) { syncAgain = true; return true; }
+    syncing = true; setSync('busy');
+    let ok = false;
+    try {
+      for (let attempt = 0; attempt < 4 && !ok; attempt++) {
+        const r = await ghFile(cfg);
+        let remote = null, sha;
+        if (r.status === 200) { const j = await r.json(); sha = j.sha; remote = JSON.parse(b64dec(j.content)); }
+        else if (r.status === 401 || r.status === 403) throw new Error('key');
+        else if (r.status !== 404) throw new Error('http');
+        const before = docJSON(data);
+        if (remote) { data = normalize(mergeDocs(data, remote)); }
+        stamp(data, true); localStorage.setItem(KEY, JSON.stringify(data));
+        const out = docJSON(data);
+        if (out !== before) render();
+        if (remote && docJSON(remote) === out) { ok = true; break; }
+        const put = await ghFile(cfg, 'PUT', { message: `Update from ${deviceName()}`, content: b64enc(out), ...(sha ? { sha } : {}) });
+        if (put.ok) ok = true;
+        else if (put.status === 401 || put.status === 403) throw new Error('key');
+        else if (put.status !== 409 && put.status !== 422) throw new Error('http');
+      }
+      if (ok) { cfg.last = Date.now(); localStorage.setItem(SYNC_KEY, JSON.stringify(cfg)); }
+      setSync(ok ? 'ok' : 'err');
+    } catch (e) {
+      setSync(e.message === 'key' ? 'key' : navigator.onLine === false || e instanceof TypeError ? 'offline' : 'err');
+    }
+    syncing = false;
+    if (syncAgain) { syncAgain = false; return sync(); }
+    return ok;
+  }
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && syncCfg()) sync(); });
+  window.addEventListener('online', () => { if (syncCfg()) sync(); });
+  setInterval(() => { if (document.visibilityState === 'visible' && syncCfg() && !dlg.open) sync(); }, 45000);
+  function openSync() {
+    const cfg = syncCfg();
+    if (!cfg) {
+      sheet('Sync phone ↔ laptop', `<div class="sec">
+        <p class="small" style="margin:0">Connect this device and every booking, payment and expense you record here shows up on your other devices automatically. Your data is kept in a <b>private</b> place on your GitHub account — no one else can see it.</p>
+        <label>GitHub key <input id="syKey" type="password" autocomplete="off" placeholder="Paste your key (starts with gho_ or ghp_)"></label>
+        <p class="muted small" style="margin:0">Use the same key on your phone and your MacBook. Keep it secret — it unlocks your GitHub account.</p></div>
+        <div class="sec"><h4>What happens when you connect</h4><p class="small" style="margin:0">Bookings on this device and in the cloud are combined — nothing is deleted. Receipt photos stay on the device that took them.</p></div>`,
+        `<button class="btn alt" data-close>Cancel</button><button class="btn" id="syGo">Connect</button>`);
+      $('#syGo').addEventListener('click', async () => {
+        const token = $('#syKey').value.trim(); if (!token) { toast('Paste your GitHub key first'); return; }
+        $('#syGo').disabled = true; $('#syGo').textContent = 'Checking…';
+        try {
+          const r = await fetch(`https://api.github.com/repos/${SYNC_REPO}`, { cache: 'no-store', headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json' } });
+          if (r.status !== 200) throw new Error(r.status === 401 ? 'That key did not work. Check you copied all of it.' : 'This key cannot open the private data storage.');
+          const j = await r.json(); if (!j.permissions || !j.permissions.push) throw new Error('This key can only read, not save. Use the full key.');
+        } catch (e) { toast(e.message.includes('fetch') ? 'No internet connection' : e.message, 4200); $('#syGo').disabled = false; $('#syGo').textContent = 'Connect'; return; }
+        localStorage.setItem(SYNC_KEY, JSON.stringify({ token, repo: SYNC_REPO }));
+        const ok = await sync();
+        toast(ok ? `Connected ✓ ${data.bookings.length} bookings synced` : 'Connected, but the first sync failed — it will retry', 3500);
+        openSync();
+      });
+    } else {
+      sheet('Sync phone ↔ laptop', `<div class="sec">
+        <div class="between"><b>${{ ok: '✓ Synced', busy: 'Syncing…', offline: 'Offline — will sync when back online', err: 'Sync problem — will retry', key: 'Key no longer works', off: '—' }[syncState]}</b>
+          <span class="pill ${syncState === 'ok' ? 'p-paid' : syncState === 'key' || syncState === 'err' ? 'p-unpaid' : 'p-info'}">${esc(deviceName())}</span></div>
+        <p class="small muted" style="margin:0">${cfg.last ? `Last synced ${new Date(cfg.last).toLocaleString('en-PH', { dateStyle: 'medium', timeStyle: 'short' })}` : 'Not synced yet'} · ${data.bookings.length} bookings · ${data.expenses.length} expenses</p>
+        <p class="small" style="margin:0">Changes sync by themselves a moment after you save, when you open the app, and every minute while it's open.</p>
+        <button class="btn" id="syNow">Sync now</button></div>
+        <div class="sec"><h4>This device</h4><p class="small muted" style="margin:0">Disconnecting keeps the data on this device but stops syncing.</p>
+        <button class="btn danger" id="syOff">Disconnect this device</button></div>`,
+        `<button class="btn alt" data-close>Close</button>`);
+      $('#syNow').addEventListener('click', async () => { $('#syNow').textContent = 'Syncing…'; const ok = await sync(); toast(ok ? 'Synced ✓' : 'Could not sync — check the internet'); openSync(); });
+      $('#syOff').addEventListener('click', () => { if (!confirm('Stop syncing on this device?')) return; localStorage.removeItem(SYNC_KEY); setSync('off'); openSync(); });
+    }
   }
 
   function toast(msg, ms = 2600) {
@@ -602,9 +743,10 @@ PAYMENT RULES
       <button data-more="templates"><div class="e">${ic('chat')}</div><b>Message templates</b><span>Replies that fill in booking details</span></button>
       <button data-more="rules"><div class="e">${ic('book')}</div><b>Operations rules</b><span>How we run bookings & deliveries</span></button>
       <button data-more="settings"><div class="e">${ic('gear')}</div><b>Business settings</b><span>Name, payment details, booking IDs</span></button>
+      <button data-sync="1"><div class="e">${ic('cloud')}</div><b>Sync phone ↔ laptop</b><span>Same bookings on every device</span></button>
       <button data-more="backup"><div class="e">${ic('save')}</div><b>Backup & restore</b><span>Save a copy or move to another phone</span></button>
     </div>
-    <p class="muted small" style="margin-top:16px">Everything is saved on this device only. Make a backup regularly (More → Backup).</p>`;
+    <p class="muted small" style="margin-top:16px">${syncCfg() ? 'Syncing with your other devices. A backup now and then is still a good idea.' : 'Everything is saved on this device only. Turn on Sync, or make a backup regularly.'}</p>`;
   }
 
   // ---------- sheet (dialog) helpers ----------
@@ -1230,6 +1372,7 @@ PAYMENT RULES
     if ((el = t('[data-quote]'))) return openQuote();
     if ((el = t('[data-prep]'))) return openPrep(el.dataset.prep);
     if ((el = t('[data-report]'))) return openReport();
+    if ((el = t('[data-sync]'))) return openSync();
     if ((el = t('[data-depret]'))) { const b = data.bookings.find((x) => x.id === el.dataset.depret); b.depositReturned = true; save(); toast('Deposit marked returned ✓'); return openBooking(b.id); }
     if ((el = t('[data-receipt]'))) return openReceipt(el.dataset.receipt);
     if ((el = t('[data-clients]'))) return openClients();
@@ -1249,5 +1392,5 @@ PAYMENT RULES
   });
   dlg.addEventListener('click', (e) => { if (e.target === dlg) close(); });
 
-  load().then(() => render());
+  load().then(() => { save(false); render(); setSync(syncCfg() ? 'busy' : 'off'); if (syncCfg()) sync(); });
 })();
