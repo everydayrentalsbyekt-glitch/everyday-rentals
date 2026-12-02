@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Everyday Rentals by EKT</title>
+  <meta name="theme-color" content="#ffffff">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/icon-180.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="EKT Rentals">
+  <link rel="stylesheet" href="styles.css?v=4.2">
+</head>
+<body>
+  <header class="top">
+    <div class="wrap brand">
+      <img class="logo" src="icons/logo.png" alt="Everyday Rentals by EKT logo" width="46" height="46">
+      <div class="brand-text">
+        <h1 id="bizName">Everyday Rentals</h1>
+        <p>by EKT · <span id="pageTitle">Home</span></p>
+      </div>
+      <button class="icon-btn" id="quickNew" aria-label="New booking">
+        <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <main class="wrap" id="view"></main>
+
+  <nav class="tabbar" aria-label="Sections">
+    <button data-tab="home" class="on"><svg viewBox="0 0 24 24"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/></svg>Home</button>
+    <button data-tab="bookings"><svg viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6z"/><path d="M14.5 3v4.5H19M9 12h7M9 16h7"/></svg>Bookings</button>
+    <button data-tab="calendar"><svg viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15.5" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg>Calendar</button>
+    <button data-tab="money"><svg viewBox="0 0 24 24"><rect x="2.5" y="6" width="19" height="12" rx="2"/><circle cx="12" cy="12" r="2.6"/><path d="M6 9.5v5M18 9.5v5"/></svg>Money</button>
+    <button data-tab="more"><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg>More</button>
+  </nav>
+
+  <dialog id="sheet"><div id="sheetBody"></div></dialog>
+  <div id="toast" role="status" aria-live="polite"></div>
+
+  <script src="app.js?v=4.2"></script>
+</body>
+</html>

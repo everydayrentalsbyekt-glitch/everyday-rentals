@@ -1,0 +1,6 @@
+.DS_Store
+# client names, phone numbers and payments from the Google Sheet: never upload
+local-seed.json
+EKT Rentals Backup*.json
+# original photo of the logo (may hold photo metadata); the app uses icons/logo.png
+icons/logo-original.jpg
