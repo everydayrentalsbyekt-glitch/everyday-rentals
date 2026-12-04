@@ -29,10 +29,12 @@
   const EXP_TYPES = ['Supplies', 'New Equipment', 'Transport / Fuel', 'Repairs', 'Food', 'Communication', 'Marketing', 'Other'];
 
   // ---------- default message templates (placeholders in {curly}) ----------
+  // Booking confirmation: price per item ({breakdown}) + terms (Dec 2026).
+  const CONFIRM_TEXT = 'Hi po {client}! 🤍\nYour booking with {business} is now officially reserved ✨\n\n📋 BOOKING DETAILS\n• Event Date: {date}\n• Location: {location}\n\n🪑 RENTAL BREAKDOWN\n{breakdown}\n\n💰 Total Amount: {total}\n✅ Down Payment: {paid}\n🧾 Remaining Balance: {balance} (to be settled on the event day)\n\n📌 TERMS & CONDITIONS\n✔ All items are checked and delivered in good condition.\n✔ Rental is valid for the agreed event date and schedule only.\n✔ Kindly handle all rented items with care during use.\n✔ Damaged or missing items may be subject to corresponding charges.\n✔ Pick-up and delivery time will be coordinated accordingly.\n✔ Additional charges may apply for extended use beyond the agreed schedule.\n\nKindly reply “Agreed” once noted po 😊\n\nThank you so much for trusting {business}! 🪑✨';
   const DEFAULT_TEMPLATES = [
     { id: 'inquiry', name: 'First inquiry reply', text: 'Hi po! 🤍\nThank you for messaging {business}.\n\nMay I know po the following details? ✨\n\n📅 Event date\n📍 Location\n🪑 Quantity/items needed\n⏰ Preferred delivery/pick-up time\n🚚 Delivery or Pick-up?\n\nKindly note:\n✔ Free delivery within 2km\n✔ Beyond 2km, delivery fee may apply depending on location\n\nWe’ll check availability and send the quotation right away. Thank you! 🤍' },
     { id: 'available', name: 'Available + rates', text: 'Hi po! 🤍\nYour requested items are available for your event date{dateSuffix}.\n\nHere are our current rates:\n{rates}\n\nWe also offer package rates depending on quantity needed ✨\n\nDelivery fee may vary depending on location. Thank you!' },
-    { id: 'confirm', name: 'Booking confirmation', text: 'Hi po {client}! 🤍\nYour booking with {business} is now officially reserved ✨\n\n📋 BOOKING DETAILS\n• Booking ID: {code}\n• Event Date: {date}\n• Location: {location}\n• Package/Items: {items}\n• Total Amount: {total}\n• Down Payment: {paid}\n• Remaining Balance: {balance} (to be settled on the event day)\n\n💳 PAYMENT DETAILS\n{payment}\n\nKindly send a screenshot of the payment once transferred so we can officially confirm your reservation ✅\n\nThank you so much for trusting {business}! 🪑✨' },
+    { id: 'confirm', name: 'Booking confirmation', text: CONFIRM_TEXT },
     { id: 'terms', name: 'Terms & rental details', text: '📌 {BUSINESS}\nSimple Terms & Conditions\n\n✔ All tables are checked and delivered in good condition.\n✔ Rental is valid for the agreed event date and schedule only.\n✔ Kindly handle all rented items with care during use.\n✔ Damaged or missing items may be subject to corresponding charges.\n✔ Pick-up and delivery time will be coordinated accordingly.\n✔ Additional charges may apply for extended use beyond the agreed schedule.\n\n📦 RENTAL DETAILS\n\n{itemLines}\n\n💰 TOTAL AMOUNT: {total}\n\n💳 PAYMENT TERMS\n{payment}\n\nKindly acknowledge or reply “Agreed” once noted po 😊\n\nThank you so much for supporting our small business 🤍\nGod bless! 🪑✨' },
     { id: 'reminder', name: 'Balance reminder', text: 'Hi po {client}! 😊 Friendly reminder lang po!\n\n💰 Remaining Balance: {balance}\n📅 Event Date: {date}\n\nPwede pong bayaran on or before delivery day.\n{payment}\n\nExcited na kaming maging parte ng inyong {eventType}! 🎉\n— {business}' },
     { id: 'thanks', name: 'Thank you (after pickup)', text: 'Hi po! 🤍\n\nNakuha na po namin ang rented tables and chairs. Thank you so much for choosing {business} 🪑✨\n\nWe truly appreciate your support to our small business 😊\n\nWe hope to serve you again in your future events and celebrations 🤍\n\nIf ever po na mangailangan ulit kayo for future events or gatherings, feel free to message us anytime 😊\n\nGod bless po! 🙏🏻' },
@@ -162,6 +164,7 @@ PAYMENT RULES
     migrateItems(d);
     migrateV4(d);
     migrateV5(d);
+    if ((d.tplV || 0) < 1) { const c = d.templates.find((t) => t.id === 'confirm'); if (c) c.text = CONFIRM_TEXT; else d.templates.push({ id: 'confirm', name: 'Booking confirmation', text: CONFIRM_TEXT }); d.tplV = 1; }
     for (const p of d.packages) p.groups = p.groups || {};
     return d;
   }
@@ -187,7 +190,7 @@ PAYMENT RULES
   // Deleted records leave a tombstone in `deleted` so they don't come back from the other device.
   const SYNC_KEY = 'ekt:sync', SIG_KEY = 'ekt:sigs';
   const SYNC_REPO = 'everydayrentalsbyekt-glitch/everyday-rentals-data';
-  const META = ['settings', 'items', 'packages', 'templates', 'rules', 'prep', 'lastBackup', 'invV', 'version'];
+  const META = ['settings', 'items', 'packages', 'templates', 'rules', 'prep', 'lastBackup', 'invV', 'tplV', 'version'];
   let syncTimer, syncing = false, syncAgain = false, syncState = 'off';
   const syncCfg = () => { try { return JSON.parse(localStorage.getItem(SYNC_KEY)) || null; } catch { return null; } };
   const recSig = (r) => { const { u, ...x } = r; return JSON.stringify(x); };
@@ -971,19 +974,39 @@ PAYMENT RULES
     for (const pk of data.packages.filter((x) => x.active !== false && Number(x.price))) out.push(`🎉 ${pk.name} – ${peso(pk.price)} (${[...data.items.filter((it) => pk.items[it.id] && !it.noCharge).map((it) => `${pk.items[it.id]} ${it.short || it.name}`), ...Object.entries(pk.groups || {}).map(([g, n]) => `${n} ${g === 'bunny' ? 'bunny chairs' : 'disposable covers'}`)].join(' + ')})`);
     return out.join('\n');
   }
+  // Price per line for messages — same rules as subtotal()/total(), so the lines always add up to the total:
+  // the package at its price (with what's in it), then only the items beyond the package, then fees / discount.
+  function breakdownLines(b) {
+    const pkg = b.packageId && pkgById(b.packageId);
+    const left = { ...((pkg && pkg.groups) || {}) };
+    const out = [];
+    if (pkg) {
+      const inside = [...data.items.filter((it) => pkg.items[it.id] && !it.noCharge).map((it) => `${pkg.items[it.id]} ${it.short || it.name}`),
+        ...Object.entries(pkg.groups || {}).map(([g, n]) => `${n} ${g === 'bunny' ? 'bunny chairs' : 'disposable covers'}`)];
+      out.push({ text: `🎉 ${pkg.name}${inside.length ? ` (${inside.join(' + ')})` : ''}`, amount: Number(pkg.price || 0) });
+    }
+    for (const it of data.items) {
+      let q = Number(b.items[it.id] || 0);
+      q = Math.max(0, q - (pkg ? Number(pkg.items[it.id] || 0) : 0));
+      const g = groupOf(it);
+      if (left[g] > 0 && q > 0) { const use = Math.min(q, left[g]); q -= use; left[g] -= use; }
+      if (q > 0 && !it.noCharge) out.push({ text: `${it.short || it.name}: ${q} × ${peso(it.price)}`, amount: q * Number(it.price || 0) });
+    }
+    if (Number(b.deliveryFee)) out.push({ text: '🚚 Delivery Fee', amount: Number(b.deliveryFee) });
+    if (Number(b.damageCharge)) out.push({ text: 'Damage / Missing Items Charge', amount: Number(b.damageCharge) });
+    if (Number(b.discount)) out.push({ text: '🏷️ Discount', amount: -Number(b.discount) });
+    return out.map((l) => `• ${l.text} = ${l.amount < 0 ? '−' + peso(-l.amount) : peso(l.amount)}`);
+  }
   function fillTemplate(text, b) {
     const s = data.settings;
-    const lines = b ? data.items.filter((it) => Number(b.items[it.id] || 0) > 0).map((it) => `• ${it.short || it.name} – ${b.items[it.id]} pcs × ${peso(it.price)} = ${peso(b.items[it.id] * it.price)}`) : [];
+    const lines = b ? breakdownLines(b) : [];
     const pkg = b && b.packageId && pkgById(b.packageId);
-    if (b && pkg) lines.push(`• ${pkg.name} price applied`);
-    if (b && Number(b.deliveryFee)) lines.push(`• Delivery Fee = ${peso(b.deliveryFee)}`);
-    if (b && Number(b.discount)) lines.push(`• Discount = −${peso(b.discount)}`);
     const rates = rateLines();
     const map = {
       business: s.businessName, BUSINESS: (s.businessName || '').toUpperCase(), payment: s.paymentDetails || '[add payment details in Settings]', rates,
       client: b ? b.client : '[CLIENT NAME]', code: b ? b.code : '[EKT-XXX]', date: b && b.eventDate ? fmtLong(b.eventDate) : '[DATE]',
       dateSuffix: b && b.eventDate ? ` (${fmtLong(b.eventDate)})` : '', location: b ? b.location || '[ADDRESS]' : '[ADDRESS]',
-      items: b ? (pkg ? `${pkg.name} — ` : '') + itemsText(b) : '[PACKAGE]', itemLines: lines.join('\n') || '[ITEMS]',
+      items: b ? (pkg ? `${pkg.name} — ` : '') + itemsText(b) : '[PACKAGE]', itemLines: lines.join('\n') || '[ITEMS]', breakdown: lines.join('\n') || '[ITEMS]',
       total: b ? peso(total(b)) : '₱[AMOUNT]', paid: b ? peso(paid(b)) : '₱[DP]', balance: b ? peso(balance(b)) : '₱[BALANCE]',
       eventType: b && b.eventType ? b.eventType.toLowerCase() : 'event',
     };
@@ -1289,7 +1312,7 @@ PAYMENT RULES
       $('#priceSave').addEventListener('click', () => { savePrices(); save(); close(); toast('Prices saved ✓'); });
       $('#addPkg').addEventListener('click', () => { savePrices(); data.packages.push({ id: 'pk' + uid(), name: 'New package', price: 0, items: {}, groups: {}, active: true }); save(false); openMore('pricing'); });
     } else if (page === 'templates') {
-      sheet('Message templates', `<p class="muted small">Placeholders like {client}, {code}, {date}, {location}, {items}, {itemLines}, {total}, {paid}, {balance}, {payment}, {rates}, {business} are filled in automatically.</p>
+      sheet('Message templates', `<p class="muted small">Placeholders like {client}, {code}, {date}, {location}, {items}, {breakdown} (price per item), {itemLines}, {total}, {paid}, {balance}, {payment}, {rates}, {business} are filled in automatically.</p>
         ${data.templates.map((t, i) => `<div class="sec" data-tpli="${i}"><label>Name <input class="tn" value="${esc(t.name)}"></label><label>Text <textarea class="tt" style="min-height:160px">${esc(t.text)}</textarea></label></div>`).join('')}
         <button class="btn alt block" id="openMsgs" style="margin-top:12px">Preview & copy a message</button>`,
         `<button class="btn alt" data-close>Cancel</button><button class="btn" id="tplSave">Save</button>`);
